@@ -1,0 +1,889 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="light" data-palette="emerald" data-density="comfortable">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Control Financiero e Inventario | Caja Real S/</title>
+  <meta name="description" content="Control de ventas, compras, inventario y flujo de caja en tiempo real en Soles peruanos (S/)." />
+
+  <!-- Tipografía moderna vía Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Hoja de estilos principal -->
+  <link rel="stylesheet" href="./styles.css" />
+
+  <!-- Librerías de gráficos vía CDN (sin build step) -->
+  <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js" defer></script>
+</head>
+<body>
+  <!-- =========================================================
+       PANTALLA DE CARGA INICIAL
+       ========================================================= -->
+  <div id="app-loading" class="app-loading">
+    <div class="spinner"></div>
+    <p>Conectando con la nube...</p>
+  </div>
+
+  <!-- =========================================================
+       PANTALLA DE INICIO DE SESIÓN (AUTENTICACIÓN)
+       ========================================================= -->
+  <section id="auth-screen" class="auth-screen hidden">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="brand-logo" aria-hidden="true">S/</div>
+        <div>
+          <h1>Control de Negocio</h1>
+          <p>Ventas, Compras, Inventario y Caja en tiempo real</p>
+        </div>
+      </div>
+
+      <div id="auth-error" class="alert alert-danger hidden" role="alert"></div>
+
+      <form id="login-form" class="auth-form" autocomplete="on">
+        <div class="form-group">
+          <label for="login-email">Correo electrónico autorizado</label>
+          <input type="email" id="login-email" required placeholder="tu-correo@gmail.com" autocomplete="email" />
+        </div>
+
+        <div class="form-group">
+          <label for="login-password">Contraseña</label>
+          <input type="password" id="login-password" required placeholder="••••••••" autocomplete="current-password" />
+        </div>
+
+        <button type="submit" id="login-submit-btn" class="btn btn-primary btn-block">
+          Ingresar al sistema
+        </button>
+      </form>
+
+      <div class="auth-divider"><span>o</span></div>
+
+      <button type="button" id="google-login-btn" class="btn btn-outline btn-block">
+        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="#EA4335" d="M12 10.2v3.9h5.4c-.2 1.2-.9 2.3-2 3l3.2 2.5c1.9-1.7 3-4.3 3-7.4 0-.7-.1-1.4-.2-2H12z"/>
+          <path fill="#34A853" d="M12 22c2.7 0 5-.9 6.6-2.4l-3.2-2.5c-.9.6-2 1-3.4 1-2.6 0-4.8-1.8-5.6-4.1H3.1v2.6C4.7 19.8 8.1 22 12 22z"/>
+          <path fill="#4A90E2" d="M6.4 14c-.2-.6-.3-1.3-.3-2s.1-1.4.3-2V7.4H3.1C2.4 8.8 2 10.4 2 12s.4 3.2 1.1 4.6L6.4 14z"/>
+          <path fill="#FBBC05" d="M12 5.9c1.5 0 2.8.5 3.8 1.5l2.9-2.9C17 2.9 14.7 2 12 2 8.1 2 4.7 4.2 3.1 7.4L6.4 10c.8-2.3 3-4.1 5.6-4.1z"/>
+        </svg>
+        Continuar con Google
+      </button>
+
+      <p class="auth-footnote">
+        Acceso restringido únicamente a usuarios previamente autorizados.
+      </p>
+    </div>
+  </section>
+
+  <!-- =========================================================
+       APLICACIÓN PRINCIPAL (SOLO USUARIOS AUTORIZADOS)
+       ========================================================= -->
+  <div id="app-shell" class="app-shell hidden">
+    <!-- Barra superior -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <button type="button" id="mobile-menu-toggle" class="icon-btn mobile-only" aria-label="Menú">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>
+          </svg>
+        </button>
+        <div class="topbar-brand">
+          <span class="brand-badge">S/</span>
+          <div>
+            <strong>Control Caja</strong>
+            <small id="sync-status" class="sync-pill">Tiempo real</small>
+          </div>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <!-- Botón de alertas (Stock mínimo y baja rotación) -->
+        <button type="button" id="alerts-btn" class="icon-btn alerts-btn" title="Notificaciones y alertas">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
+            <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+          </svg>
+          <span id="alerts-badge" class="badge-count hidden">0</span>
+        </button>
+
+        <!-- Usuario activo -->
+        <div class="user-pill">
+          <span id="current-user-avatar" class="user-avatar">U</span>
+          <div class="user-meta">
+            <span id="current-user-name">Usuario</span>
+            <small id="current-user-email">correo@ejemplo.com</small>
+          </div>
+        </div>
+
+        <button type="button" id="logout-btn" class="btn btn-ghost btn-sm" title="Cerrar sesión">
+          Salir
+        </button>
+      </div>
+    </header>
+
+    <div class="app-body">
+      <!-- Navegación lateral (escritorio) / inferior (móvil) -->
+      <aside id="sidebar" class="sidebar">
+        <nav class="nav-list" aria-label="Navegación principal">
+          <button type="button" class="nav-item active" data-view="dashboard">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/>
+              <rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>
+            </svg>
+            <span>Dashboard</span>
+          </button>
+
+          <button type="button" class="nav-item" data-view="history">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+              <path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>
+            </svg>
+            <span>Historial</span>
+          </button>
+
+          <button type="button" class="nav-item" data-view="inventory">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
+              <polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>
+            </svg>
+            <span>Inventario</span>
+          </button>
+
+          <button type="button" class="nav-item" data-view="settings">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            </svg>
+            <span>Ajustes</span>
+          </button>
+        </nav>
+      </aside>
+
+      <!-- Contenido principal -->
+      <main class="main-content">
+
+        <!-- =====================================================
+             VISTA 1: DASHBOARD
+             ===================================================== -->
+        <section id="view-dashboard" class="view active">
+          <div class="view-header">
+            <div>
+              <h2>Resumen Financiero</h2>
+              <p class="subtitle">Panorama en tiempo real de tu caja, capital y rendimiento</p>
+            </div>
+            <div id="dashboard-alerts-strip" class="alerts-strip hidden"></div>
+          </div>
+
+          <!-- 4 Indicadores principales (KPIs) -->
+          <div class="kpi-grid">
+            <article class="kpi-card kpi-highlight">
+              <span class="kpi-label">Saldo actual de caja</span>
+              <strong id="kpi-cash-balance" class="kpi-value">S/ 0.00</strong>
+              <small id="kpi-cash-subtitle" class="kpi-sub">Valor inventario: S/ 0.00</small>
+            </article>
+
+            <article class="kpi-card">
+              <span class="kpi-label">Capital vs mes anterior</span>
+              <strong id="kpi-capital-diff-amount" class="kpi-value">S/ 0.00</strong>
+              <div class="kpi-trend-row">
+                <span id="kpi-capital-diff-pct" class="trend-badge neutral">0.0%</span>
+                <small id="kpi-capital-prev" class="kpi-sub">Mes ant.: S/ 0.00</small>
+              </div>
+            </article>
+
+            <article class="kpi-card">
+              <span class="kpi-label">Balance neto del mes</span>
+              <strong id="kpi-month-balance" class="kpi-value">S/ 0.00</strong>
+              <small class="kpi-sub">
+                <span class="text-success">Ventas: <b id="kpi-month-sales">S/ 0.00</b></span> ·
+                <span class="text-danger">Compras: <b id="kpi-month-purchases">S/ 0.00</b></span>
+              </small>
+            </article>
+
+            <article class="kpi-card">
+              <span class="kpi-label">Flujo del período mensual</span>
+              <strong id="kpi-month-profit" class="kpi-value">S/ 0.00</strong>
+              <small id="kpi-month-flow-meta" class="kpi-sub">Ganancia neta en ventas · 0 movs.</small>
+            </article>
+          </div>
+
+          <!-- Gráfico interactivo principal estilo TradingView -->
+          <article class="card chart-card">
+            <div class="card-header wrap-gap">
+              <div>
+                <h3>Línea de Tiempo de Caja y Movimientos</h3>
+                <p class="card-subtitle">
+                  <span class="dot dot-green"></span> Ventas (Verde) &nbsp;
+                  <span class="dot dot-red"></span> Compras (Rojo) · Arrastra para desplazarte y haz zoom
+                </p>
+              </div>
+              <div class="chart-controls">
+                <div class="segmented-control" id="tv-range-controls">
+                  <button type="button" class="seg-btn" data-range="7">7D</button>
+                  <button type="button" class="seg-btn" data-range="15">15D</button>
+                  <button type="button" class="seg-btn active" data-range="30">1M</button>
+                  <button type="button" class="seg-btn" data-range="90">3M</button>
+                  <button type="button" class="seg-btn" data-range="all">Todo</button>
+                </div>
+                <button type="button" id="tv-reset-zoom" class="btn btn-outline btn-xs">Ajustar vista</button>
+              </div>
+            </div>
+
+            <div class="tv-chart-wrapper">
+              <div id="tv-chart-container" class="tv-chart-container"></div>
+              <div id="tv-chart-tooltip" class="tv-tooltip hidden"></div>
+              <div id="tv-chart-empty" class="empty-chart hidden">
+                Registra tu primera compra o venta con el botón <strong>+</strong> para visualizar el gráfico.
+              </div>
+            </div>
+          </article>
+
+          <!-- Gráficos analíticos con selector Quincenal / Mensual -->
+          <div class="analytics-header">
+            <div>
+              <h3>Análisis Comparativo</h3>
+              <p class="subtitle">Distribución porcentual y evolución por período</p>
+            </div>
+            <div class="segmented-control" id="analytics-period-toggle">
+              <button type="button" class="seg-btn active" data-period="quincenal">Quincenal</button>
+              <button type="button" class="seg-btn" data-period="mensual">Mensual</button>
+            </div>
+          </div>
+
+          <div class="analytics-grid">
+            <article class="card">
+              <div class="card-header">
+                <h4>Compras, Ventas y Ganancia (%)</h4>
+                <span id="donut-period-label" class="pill-tag">Quincena actual</span>
+              </div>
+              <div class="chart-box-sm">
+                <canvas id="donut-summary-canvas"></canvas>
+              </div>
+              <div id="donut-summary-legend" class="custom-legend"></div>
+            </article>
+
+            <article class="card">
+              <div class="card-header">
+                <h4>Distribución por Categoría</h4>
+                <span id="donut-cat-label" class="pill-tag">Ventas</span>
+              </div>
+              <div class="chart-box-sm">
+                <canvas id="donut-categories-canvas"></canvas>
+              </div>
+              <div id="donut-categories-legend" class="custom-legend"></div>
+            </article>
+
+            <article class="card analytics-bar-card">
+              <div class="card-header">
+                <h4>Comparativa por Período</h4>
+                <span id="bar-period-label" class="pill-tag">Últimas quincenas</span>
+              </div>
+              <div class="chart-box-md">
+                <canvas id="bar-comparison-canvas"></canvas>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <!-- =====================================================
+             VISTA 2: HISTORIAL DE MOVIMIENTOS POR DÍA
+             ===================================================== -->
+        <section id="view-history" class="view hidden">
+          <div class="view-header">
+            <div>
+              <h2>Historial de Movimientos por Día</h2>
+              <p class="subtitle">Cada día se agrupa con un fondo diferenciado para lectura rápida</p>
+            </div>
+          </div>
+
+          <!-- Filtros de historial -->
+          <div class="card filter-card">
+            <div class="filter-grid">
+              <div class="form-group">
+                <label for="history-search">Buscar producto o código (SKU)</label>
+                <input type="search" id="history-search" placeholder="Ej. Coca Cola o BEB-01..." />
+              </div>
+
+              <div class="form-group">
+                <label for="history-type-filter">Tipo</label>
+                <select id="history-type-filter">
+                  <option value="all">Todos</option>
+                  <option value="venta">Solo Ventas</option>
+                  <option value="compra">Solo Compras</option>
+                </select>
+              </div>
+
+              <div class="form-group">
+                <label for="history-category-filter">Categoría</label>
+                <select id="history-category-filter">
+                  <option value="all">Todas las categorías</option>
+                </select>
+              </div>
+
+              <div class="form-group">
+                <label for="history-date-from">Desde</label>
+                <input type="date" id="history-date-from" />
+              </div>
+
+              <div class="form-group">
+                <label for="history-date-to">Hasta</label>
+                <input type="date" id="history-date-to" />
+              </div>
+
+              <div class="filter-actions">
+                <label class="checkbox-inline">
+                  <input type="checkbox" id="history-show-voided" checked />
+                  <span>Mostrar anulados</span>
+                </label>
+                <button type="button" id="history-clear-filters" class="btn btn-outline btn-sm">Limpiar</button>
+              </div>
+            </div>
+
+            <div id="history-filter-summary" class="filter-summary"></div>
+          </div>
+
+          <!-- Lista agrupada por días -->
+          <div id="history-days-list" class="history-days-list"></div>
+        </section>
+
+        <!-- =====================================================
+             VISTA 3: INVENTARIO Y STOCK MÍNIMO
+             ===================================================== -->
+        <section id="view-inventory" class="view hidden">
+          <div class="view-header wrap-gap">
+            <div>
+              <h2>Inventario de Productos</h2>
+              <p class="subtitle">Costos reales, márgenes, precios sugeridos y control de reposición</p>
+            </div>
+            <button type="button" id="btn-new-product-direct" class="btn btn-primary">
+              + Nuevo producto
+            </button>
+          </div>
+
+          <!-- Pestañas rápidas de inventario -->
+          <div class="inv-tabs">
+            <button type="button" class="inv-tab active" data-inv-tab="all">
+              Todos <span id="inv-all-count" class="tab-badge">0</span>
+            </button>
+            <button type="button" class="inv-tab" data-inv-tab="low-stock">
+              Stock mínimo / Por reponer <span id="inv-low-stock-count" class="tab-badge badge-warn">0</span>
+            </button>
+            <button type="button" class="inv-tab" data-inv-tab="slow-moving">
+              Baja rotación <span id="inv-slow-count" class="tab-badge badge-danger">0</span>
+            </button>
+          </div>
+
+          <!-- Buscador, categoría y ordenamiento -->
+          <div class="card filter-card">
+            <div class="filter-grid inv-filter-grid">
+              <div class="form-group">
+                <label for="inventory-search">Buscar por nombre o código (SKU)</label>
+                <input type="search" id="inventory-search" placeholder="Nombre o SKU..." />
+              </div>
+
+              <div class="form-group">
+                <label for="inventory-category-filter">Categoría</label>
+                <select id="inventory-category-filter">
+                  <option value="all">Todas</option>
+                </select>
+              </div>
+
+              <div class="form-group">
+                <label for="inventory-sort">Ordenar por</label>
+                <select id="inventory-sort">
+                  <option value="stock_desc">Stock: Mayor a menor</option>
+                  <option value="stock_asc">Stock: Menor a mayor</option>
+                  <option value="rotation_desc">Días sin vender (mayor demora)</option>
+                  <option value="name_asc">Nombre (A - Z)</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <!-- Lista / Tabla de productos -->
+          <div id="inventory-list" class="inventory-list"></div>
+        </section>
+
+        <!-- =====================================================
+             VISTA 4: AJUSTES Y PERSONALIZACIÓN
+             ===================================================== -->
+        <section id="view-settings" class="view hidden">
+          <div class="view-header">
+            <div>
+              <h2>Ajustes y Personalización</h2>
+              <p class="subtitle">Apariencia, categorías, alertas de rotación y usuarios autorizados</p>
+            </div>
+          </div>
+
+          <div class="settings-grid">
+            <!-- Apariencia -->
+            <article class="card">
+              <h3>Apariencia e Interfaz</h3>
+
+              <div class="setting-block">
+                <label>Tema</label>
+                <div class="btn-group">
+                  <button type="button" class="btn btn-outline btn-sm" data-theme-btn="light">☀️ Modo Claro</button>
+                  <button type="button" class="btn btn-outline btn-sm" data-theme-btn="dark">🌙 Modo Oscuro</button>
+                </div>
+              </div>
+
+              <div class="setting-block">
+                <label>Paleta de colores</label>
+                <div class="palette-picker">
+                  <button type="button" class="palette-swatch" data-palette-btn="emerald" title="Verde financiero">
+                    <span class="swatch-dot" style="background:#10b981"></span> Verde
+                  </button>
+                  <button type="button" class="palette-swatch" data-palette-btn="blue" title="Azul corporativo">
+                    <span class="swatch-dot" style="background:#3b82f6"></span> Azul
+                  </button>
+                  <button type="button" class="palette-swatch" data-palette-btn="purple" title="Morado moderno">
+                    <span class="swatch-dot" style="background:#8b5cf6"></span> Morado
+                  </button>
+                  <button type="button" class="palette-swatch" data-palette-btn="orange" title="Naranja cálido">
+                    <span class="swatch-dot" style="background:#f97316"></span> Naranja
+                  </button>
+                </div>
+              </div>
+
+              <div class="setting-block">
+                <label>Densidad de la interfaz</label>
+                <div class="btn-group">
+                  <button type="button" class="btn btn-outline btn-sm" data-density-btn="comfortable">Espaciada</button>
+                  <button type="button" class="btn btn-outline btn-sm" data-density-btn="compact">Compacta</button>
+                </div>
+              </div>
+            </article>
+
+            <!-- Alertas de baja rotación -->
+            <article class="card">
+              <h3>Alertas de Inventario</h3>
+              <p class="card-subtitle">Define cuántos días sin venderse debe pasar un producto para generar alerta de baja rotación.</p>
+              <form id="rotation-settings-form" class="inline-form mt-1">
+                <div class="form-group">
+                  <label for="setting-low-rotation-days">Días sin vender (umbral)</label>
+                  <input type="number" id="setting-low-rotation-days" min="1" max="365" value="15" required />
+                </div>
+                <button type="submit" class="btn btn-primary">Guardar umbral</button>
+              </form>
+            </article>
+
+            <!-- Categorías -->
+            <article class="card">
+              <h3>Categorías de Productos</h3>
+              <form id="category-form" class="category-form">
+                <div class="form-row">
+                  <div class="form-group flex-2">
+                    <label for="cat-name-input">Nombre</label>
+                    <input type="text" id="cat-name-input" placeholder="Ej. Bebidas" required />
+                  </div>
+                  <div class="form-group flex-1">
+                    <label for="cat-prefix-input">Prefijo SKU</label>
+                    <input type="text" id="cat-prefix-input" placeholder="BEB" maxlength="6" />
+                  </div>
+                </div>
+                <button type="submit" class="btn btn-primary btn-sm">Agregar categoría</button>
+              </form>
+              <ul id="categories-list" class="settings-list"></ul>
+            </article>
+
+            <!-- Usuarios autorizados -->
+            <article class="card">
+              <h3>Usuarios Autorizados</h3>
+              <p class="card-subtitle">Solo los correos en esta lista podrán acceder al sistema tras iniciar sesión.</p>
+              <form id="authorized-user-form" class="category-form">
+                <div class="form-row">
+                  <div class="form-group flex-2">
+                    <label for="auth-user-email-input">Correo electrónico</label>
+                    <input type="email" id="auth-user-email-input" placeholder="colaborador@gmail.com" required />
+                  </div>
+                  <div class="form-group flex-1">
+                    <label for="auth-user-name-input">Nombre</label>
+                    <input type="text" id="auth-user-name-input" placeholder="Juan Pérez" required />
+                  </div>
+                </div>
+                <button type="submit" class="btn btn-primary btn-sm">Autorizar usuario</button>
+              </form>
+              <ul id="authorized-users-list" class="settings-list"></ul>
+            </article>
+          </div>
+        </section>
+
+      </main>
+    </div>
+
+    <!-- =========================================================
+         BOTÓN FLOTANTE DE ACCESO RÁPIDO (+)
+         ========================================================= -->
+    <div id="fab-wrapper" class="fab-wrapper">
+      <div id="fab-menu" class="fab-menu hidden">
+        <button type="button" id="fab-btn-compra" class="fab-action fab-compra">
+          <span class="fab-action-label">Registrar COMPRA</span>
+          <span class="fab-action-icon">−</span>
+        </button>
+        <button type="button" id="fab-btn-venta" class="fab-action fab-venta">
+          <span class="fab-action-label">Registrar VENTA</span>
+          <span class="fab-action-icon">+</span>
+        </button>
+      </div>
+      <button type="button" id="fab-main-btn" class="fab-main" aria-label="Registrar compra o venta" aria-expanded="false">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+          <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       MODAL: REGISTRAR / EDITAR COMPRA
+       ========================================================= -->
+  <div id="modal-compra" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-compra-title">
+    <div class="modal modal-lg">
+      <div class="modal-header modal-header-compra">
+        <div>
+          <h3 id="modal-compra-title">Registrar Compra</h3>
+          <small>Ingresa mercadería, calcula costo unitario real y actualiza inventario</small>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close-modal="modal-compra" aria-label="Cerrar">✕</button>
+      </div>
+
+      <form id="form-compra" class="modal-body">
+        <input type="hidden" id="compra-movement-id" />
+        <input type="hidden" id="compra-selected-product-id" />
+
+        <!-- Selector: Producto existente vs Crear nuevo al instante -->
+        <div class="segmented-control mb-1" id="compra-mode-switch">
+          <button type="button" class="seg-btn active" id="compra-mode-existing" data-compra-mode="existing">Producto existente</button>
+          <button type="button" class="seg-btn" id="compra-mode-new" data-compra-mode="new">+ Crear producto nuevo</button>
+        </div>
+
+        <!-- Bloque producto existente -->
+        <div id="compra-existing-block" class="form-group autocomplete-box">
+          <label for="compra-product-search">Buscar producto por nombre o código (SKU)</label>
+          <input type="search" id="compra-product-search" placeholder="Escribe nombre o SKU..." autocomplete="off" />
+          <div id="compra-product-results" class="autocomplete-list hidden"></div>
+          <div id="compra-selected-badge" class="selected-product-chip hidden"></div>
+        </div>
+
+        <!-- Bloque nuevo producto -->
+        <div id="compra-new-block" class="new-product-panel hidden">
+          <div class="form-row">
+            <div class="form-group flex-2">
+              <label for="compra-new-category">Categoría</label>
+              <div class="input-with-btn">
+                <select id="compra-new-category"></select>
+                <button type="button" id="compra-inline-add-cat-btn" class="btn btn-outline btn-sm" title="Crear nueva categoría">+ Cat.</button>
+              </div>
+            </div>
+
+            <div class="form-group flex-1">
+              <label for="compra-new-sku">Código / SKU único</label>
+              <div class="input-with-btn">
+                <input type="text" id="compra-new-sku" placeholder="Ej. BEB-01" />
+                <button type="button" id="compra-suggest-sku-btn" class="btn btn-outline btn-sm" title="Sugerir SKU automático">Auto</button>
+              </div>
+              <small id="compra-sku-feedback" class="field-hint"></small>
+            </div>
+          </div>
+
+          <!-- Mini formulario para crear categoría al vuelo -->
+          <div id="compra-inline-cat-box" class="inline-cat-box hidden">
+            <input type="text" id="compra-inline-cat-name" placeholder="Nombre nueva categoría" />
+            <input type="text" id="compra-inline-cat-prefix" placeholder="Prefijo (ej. SNK)" maxlength="6" />
+            <button type="button" id="compra-inline-cat-save" class="btn btn-primary btn-sm">Crear</button>
+          </div>
+
+          <div class="form-group">
+            <label for="compra-new-name">Nombre del producto</label>
+            <input type="text" id="compra-new-name" placeholder="Ej. Gaseosa 500ml" />
+          </div>
+        </div>
+
+        <!-- Datos de compra y cálculos -->
+        <div class="form-row">
+          <div class="form-group">
+            <label for="compra-datetime">Fecha y hora</label>
+            <input type="datetime-local" id="compra-datetime" required />
+          </div>
+          <div class="form-group">
+            <label for="compra-qty">Cantidad comprada (unidades)</label>
+            <input type="number" id="compra-qty" min="1" step="1" value="1" required />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="compra-cost-mode">Ingresar costo por:</label>
+            <select id="compra-cost-mode">
+              <option value="total">Costo TOTAL de compra (S/)</option>
+              <option value="unit">Costo UNITARIO (S/)</option>
+            </select>
+          </div>
+          <div class="form-group" id="compra-total-cost-group">
+            <label for="compra-total-cost">Costo total de compra (S/)</label>
+            <input type="number" id="compra-total-cost" min="0" step="0.01" placeholder="0.00" required />
+          </div>
+          <div class="form-group hidden" id="compra-unit-cost-group">
+            <label for="compra-unit-cost">Costo unitario (S/)</label>
+            <input type="number" id="compra-unit-cost" min="0" step="0.01" placeholder="0.00" />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="compra-min-stock">Stock mínimo (alerta)</label>
+            <input type="number" id="compra-min-stock" min="0" step="1" value="5" required />
+          </div>
+          <div class="form-group">
+            <label for="compra-margin-pct">% Ganancia deseada</label>
+            <input type="number" id="compra-margin-pct" min="0" step="0.1" value="30" required />
+          </div>
+        </div>
+
+        <!-- Resumen de cálculo automático -->
+        <div class="calc-preview-box">
+          <div>
+            <span>Costo real unitario:</span>
+            <strong id="compra-real-unit-preview">S/ 0.00</strong>
+          </div>
+          <div>
+            <span>Stock resultante:</span>
+            <strong id="compra-resulting-stock">0 u.</strong>
+          </div>
+          <div>
+            <span>Precio venta sugerido:</span>
+            <strong id="compra-suggested-preview" class="text-success">S/ 0.00</strong>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="compra-notes">Notas / Proveedor (opcional)</label>
+          <input type="text" id="compra-notes" placeholder="Ej. Factura #001 - Mayorista Centro" />
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" data-close-modal="modal-compra">Cancelar</button>
+          <button type="submit" id="compra-submit-btn" class="btn btn-danger">Guardar Compra</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       MODAL: REGISTRAR / EDITAR VENTA
+       ========================================================= -->
+  <div id="modal-venta" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-venta-title">
+    <div class="modal modal-lg">
+      <div class="modal-header modal-header-venta">
+        <div>
+          <h3 id="modal-venta-title">Registrar Venta</h3>
+          <small>Precio sugerido automático y cálculo de ganancia real en S/</small>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close-modal="modal-venta" aria-label="Cerrar">✕</button>
+      </div>
+
+      <form id="form-venta" class="modal-body">
+        <input type="hidden" id="venta-movement-id" />
+        <input type="hidden" id="venta-product-id" />
+
+        <div class="form-row">
+          <div class="form-group flex-1">
+            <label for="venta-category-filter">Filtrar por categoría</label>
+            <select id="venta-category-filter">
+              <option value="all">Todas</option>
+            </select>
+          </div>
+          <div class="form-group flex-2 autocomplete-box">
+            <label for="venta-product-search">Buscar producto (Nombre o SKU)</label>
+            <input type="search" id="venta-product-search" placeholder="Escribe para buscar al instante..." autocomplete="off" />
+            <div id="venta-product-results" class="autocomplete-list hidden"></div>
+          </div>
+        </div>
+
+        <!-- Ficha del producto seleccionado y precio sugerido -->
+        <div id="venta-product-summary" class="product-sale-summary hidden">
+          <div class="sale-summary-head">
+            <strong id="venta-summary-name">Producto</strong>
+            <span id="venta-summary-stock" class="pill-tag">Stock: 0</span>
+          </div>
+          <div class="sale-summary-metrics">
+            <div>
+              <small>Costo unitario real</small>
+              <strong id="venta-summary-cost">S/ 0.00</strong>
+            </div>
+            <div>
+              <small>% Margen config.</small>
+              <strong id="venta-summary-margin">0%</strong>
+            </div>
+            <div>
+              <small>Precio sugerido</small>
+              <strong id="venta-suggested-price" class="text-primary">S/ 0.00</strong>
+            </div>
+            <div>
+              <small>Ganancia unit. esperada</small>
+              <strong id="venta-expected-unit-profit" class="text-success">S/ 0.00</strong>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="venta-datetime">Fecha y hora</label>
+            <input type="datetime-local" id="venta-datetime" required />
+          </div>
+          <div class="form-group">
+            <label for="venta-qty">Cantidad vendida</label>
+            <input type="number" id="venta-qty" min="1" step="1" value="1" required />
+            <small id="venta-stock-warning" class="field-hint text-danger hidden"></small>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="venta-unit-price">Precio unitario final cobrado (S/)</label>
+            <input type="number" id="venta-unit-price" min="0" step="0.01" placeholder="0.00" required />
+          </div>
+          <div class="form-group">
+            <label for="venta-total-amount">Monto total cobrado (S/)</label>
+            <input type="number" id="venta-total-amount" min="0" step="0.01" placeholder="0.00" required />
+          </div>
+        </div>
+
+        <!-- Preview de ganancia real -->
+        <div class="calc-preview-box">
+          <div>
+            <span>Costo total mercadería:</span>
+            <strong id="venta-total-cost-preview">S/ 0.00</strong>
+          </div>
+          <div>
+            <span>Ganancia real obtenida:</span>
+            <strong id="venta-real-profit" class="text-success">S/ 0.00</strong>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="venta-notes">Notas / Cliente (opcional)</label>
+          <input type="text" id="venta-notes" placeholder="Ej. Venta mostrador / Yape" />
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" data-close-modal="modal-venta">Cancelar</button>
+          <button type="submit" id="venta-submit-btn" class="btn btn-success">Guardar Venta</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       MODAL: CREAR / EDITAR PRODUCTO EN INVENTARIO
+       ========================================================= -->
+  <div id="modal-product" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-product-title">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="modal-product-title">Editar Producto</h3>
+        <button type="button" class="icon-btn modal-close" data-close-modal="modal-product" aria-label="Cerrar">✕</button>
+      </div>
+      <form id="form-product" class="modal-body">
+        <input type="hidden" id="product-edit-id" />
+
+        <div class="form-row">
+          <div class="form-group flex-1">
+            <label for="product-category">Categoría</label>
+            <select id="product-category" required></select>
+          </div>
+          <div class="form-group flex-1">
+            <label for="product-sku">Código / SKU</label>
+            <div class="input-with-btn">
+              <input type="text" id="product-sku" required />
+              <button type="button" id="product-suggest-sku-btn" class="btn btn-outline btn-sm">Auto</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="product-name">Nombre del producto</label>
+          <input type="text" id="product-name" required />
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="product-stock">Stock actual</label>
+            <input type="number" id="product-stock" min="0" step="1" required />
+          </div>
+          <div class="form-group">
+            <label for="product-min-stock">Stock mínimo</label>
+            <input type="number" id="product-min-stock" min="0" step="1" required />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="product-unit-cost">Costo unitario real (S/)</label>
+            <input type="number" id="product-unit-cost" min="0" step="0.01" required />
+          </div>
+          <div class="form-group">
+            <label for="product-margin-pct">% Ganancia deseado</label>
+            <input type="number" id="product-margin-pct" min="0" step="0.1" required />
+          </div>
+        </div>
+
+        <div class="calc-preview-box">
+          <span>Precio de venta sugerido:</span>
+          <strong id="product-suggested-preview" class="text-success">S/ 0.00</strong>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" data-close-modal="modal-product">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Guardar Producto</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       MODAL: NOTIFICACIONES Y ALERTAS
+       ========================================================= -->
+  <div id="modal-alerts" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-alerts-title">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h3 id="modal-alerts-title">Alertas de Inventario</h3>
+        <button type="button" class="icon-btn modal-close" data-close-modal="modal-alerts" aria-label="Cerrar">✕</button>
+      </div>
+      <div class="modal-body" id="alerts-modal-content"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-primary" data-close-modal="modal-alerts">Entendido</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       MODAL: CONFIRMACIÓN / ENTRADA RÁPIDA REUTILIZABLE
+       ========================================================= -->
+  <div id="modal-confirm" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h3 id="confirm-title">Confirmar acción</h3>
+        <button type="button" class="icon-btn modal-close" data-close-modal="modal-confirm" aria-label="Cerrar">✕</button>
+      </div>
+      <div class="modal-body">
+        <p id="confirm-message"></p>
+        <div id="confirm-input-wrapper" class="form-group hidden mt-1">
+          <label id="confirm-input-label" for="confirm-input"></label>
+          <input type="text" id="confirm-input" />
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="confirm-cancel-btn" class="btn btn-outline" data-close-modal="modal-confirm">Cancelar</button>
+        <button type="button" id="confirm-ok-btn" class="btn btn-danger">Confirmar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Contenedor de notificaciones Toast -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- Punto de entrada ES Module -->
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

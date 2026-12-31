@@ -19,7 +19,6 @@ const firebaseConfig = {
   messagingSenderId: "881368676289",
   appId: "1:881368676289:web:fc6dc49a2fdf3f055fa140"
 };
-
 // Verifica si el usuario ya colocó sus credenciales reales
 export function isFirebaseConfigured() {
   return (

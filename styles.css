@@ -122,6 +122,58 @@ html[data-density="compact"] {
   font-size: 14px;
 }
 
+/* Densidad súper compacta */
+html[data-density="super-compact"] {
+  --space-xs: 0.15rem;
+  --space-sm: 0.3rem;
+  --space-md: 0.45rem;
+  --space-lg: 0.6rem;
+  --card-pad: 0.55rem 0.68rem;
+  --row-pad: 0.35rem;
+  --radius-sm: 6px;
+  --radius-md: 9px;
+  --topbar-h: 50px;
+  --sidebar-w: 190px;
+  font-size: 12.5px;
+}
+
+html[data-density="super-compact"] .main-content {
+  padding: 0.65rem 0.75rem 4.5rem;
+}
+html[data-density="super-compact"] .view-header {
+  margin-bottom: 0.6rem;
+}
+html[data-density="super-compact"] .kpi-grid {
+  gap: 0.45rem;
+  margin-bottom: 0.65rem;
+  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+}
+html[data-density="super-compact"] .kpi-value {
+  font-size: 1.32rem;
+}
+html[data-density="super-compact"] .tv-chart-wrapper {
+  height: 270px;
+}
+html[data-density="super-compact"] .inventory-list {
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 0.45rem;
+}
+html[data-density="super-compact"] .inv-metrics {
+  padding: 0.4rem;
+  gap: 0.35rem;
+}
+html[data-density="super-compact"] input[type="text"],
+html[data-density="super-compact"] input[type="email"],
+html[data-density="super-compact"] input[type="password"],
+html[data-density="super-compact"] input[type="number"],
+html[data-density="super-compact"] input[type="search"],
+html[data-density="super-compact"] input[type="date"],
+html[data-density="super-compact"] input[type="datetime-local"],
+html[data-density="super-compact"] select {
+  padding: 0.36rem 0.55rem;
+  font-size: 0.85rem;
+}
+
 /* =========================================================
    RESET Y UTILIDADES BASE
    ========================================================= */
@@ -718,6 +770,8 @@ input:focus, select:focus {
 }
 .dot-green { background: #16a34a; }
 .dot-red { background: #dc2626; }
+.dot-purple { background: #9333ea; }
+.dot-yellow { background: #eab308; }
 
 .tv-chart-wrapper {
   position: relative;

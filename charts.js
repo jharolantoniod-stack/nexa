@@ -7,7 +7,7 @@ let tvChart = null;
 let tvLineSeries = null;
 let tvMonthPrimitive = null;
 let tvResizeObserver = null;
-let tvPointsData = []; // Almacena los puntos ordenados para zoom
+let tvPointsData = []; // Puntos ordenados para rango/zoom
 let tvTimeMap = new Map(); // unixSeconds -> movimiento real
 let tvFlatMap = new Map(); // unixSeconds -> saldo mantenido (morado)
 
@@ -15,9 +15,9 @@ let donutSummaryChart = null;
 let donutCategoriesChart = null;
 let barComparisonChart = null;
 
-const COLOR_VENTA = '#16a34a';      // Verde
-const COLOR_COMPRA = '#dc2626';     // Rojo
-const COLOR_HORIZONTAL = '#9333ea'; // Morado
+const COLOR_VENTA = '#16a34a';        // Verde (sube)
+const COLOR_COMPRA = '#dc2626';       // Rojo (cae)
+const COLOR_HORIZONTAL = '#9333ea';   // Morado (se mantiene)
 const COLOR_MES_AMARILLO = '#eab308'; // Amarillo punteado mensual
 
 function formatPEN(val) {
@@ -57,11 +57,11 @@ function escapeHtml(str) {
 }
 
 // =========================================================
-// PRIMITIVA TRADINGVIEW: LÍNEAS VERTICALES PUNTEADAS POR MES
+// PRIMITIVA: LÍNEAS VERTICALES PUNTEADAS AMARILLAS POR MES
 // =========================================================
 class MonthBoundaryRenderer {
   constructor(items) {
-    this._items = items; // [{ x, label }]
+    this._items = items;
   }
 
   draw(target) {
@@ -75,7 +75,6 @@ class MonthBoundaryRenderer {
         if (item.x === null || item.x === undefined) continue;
         const x = Math.round(item.x) + 0.5;
 
-        // Línea punteada vertical amarilla
         ctx.beginPath();
         ctx.setLineDash([5, 4]);
         ctx.strokeStyle = COLOR_MES_AMARILLO;
@@ -84,7 +83,6 @@ class MonthBoundaryRenderer {
         ctx.lineTo(x, height);
         ctx.stroke();
 
-        // Etiqueta discreta del mes arriba
         if (item.label) {
           ctx.setLineDash([]);
           ctx.font = '700 10px Inter, sans-serif';
@@ -167,7 +165,6 @@ function getMonthBoundariesBetween(startSec, endSec) {
   const monthNames = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
   const result = [];
   const startDate = new Date(startSec * 1000);
-  // Empieza en el 1ro del mes siguiente al inicio, o del mismo mes si coincide exacto
   let cursor = new Date(startDate.getFullYear(), startDate.getMonth(), 1, 0, 0, 0, 0);
   if (Math.floor(cursor.getTime() / 1000) < startSec) {
     cursor = new Date(startDate.getFullYear(), startDate.getMonth() + 1, 1, 0, 0, 0, 0);
@@ -186,7 +183,7 @@ function getMonthBoundariesBetween(startSec, endSec) {
 }
 
 // =========================================================
-// 1. GRÁFICO PRINCIPAL ESTILO TRADINGVIEW
+// 1. GRÁFICO PRINCIPAL DE LÍNEA POR MOVIMIENTO
 // =========================================================
 function ensureTvChart() {
   const container = document.getElementById('tv-chart-container');
@@ -205,7 +202,8 @@ function ensureTvChart() {
     layout: {
       background: { type: 'solid', color: 'transparent' },
       textColor,
-      fontFamily: "'Inter', sans-serif"
+      fontFamily: "'Inter', sans-serif",
+      attributionLogo: false // Elimina el logo de TradingView
     },
     grid: {
       vertLines: { color: gridColor },
@@ -230,7 +228,6 @@ function ensureTvChart() {
     }
   });
 
-  // Línea principal segmentada por color (Verde venta / Rojo compra / Morado horizontal)
   tvLineSeries = tvChart.addLineSeries({
     color: COLOR_HORIZONTAL,
     lineWidth: 3,
@@ -240,11 +237,10 @@ function ensureTvChart() {
     lastValueVisible: true
   });
 
-  // Primitiva para líneas punteadas verticales amarillas por mes
   tvMonthPrimitive = new MonthBoundaryPrimitive(tvChart);
   tvLineSeries.attachPrimitive(tvMonthPrimitive);
 
-  // Tooltip interactivo al pasar cursor o tocar en móvil
+  // Tooltip al pasar cursor o tocar
   tvChart.subscribeCrosshairMove((param) => {
     if (!tooltip) return;
     if (
@@ -379,7 +375,6 @@ export function renderTradingViewChart(movements = [], rangeDays = '30') {
   const nowSec = Math.floor(Date.now() / 1000);
   const timelineEndSec = Math.max(lastMovSec, nowSec);
 
-  // Calcula todos los inicios de mes dentro del rango (incluyendo el 1ro del mes inicial si es cercano)
   const firstDate = new Date(firstMovSec * 1000);
   const initialMonthStartSec = Math.floor(
     new Date(firstDate.getFullYear(), firstDate.getMonth(), 1, 0, 0, 0, 0).getTime() / 1000
@@ -388,8 +383,9 @@ export function renderTradingViewChart(movements = [], rangeDays = '30') {
 
   let runningBalance = 0;
   let lastPushedTime = 0;
+  let lastValuePoint = null;
 
-  // Ancla Whitespace al 1ro del mes inicial para dibujar su línea amarilla sin inventar saldo previo
+  // Ancla Whitespace al 1ro del mes inicial para la línea amarilla del mes
   if (initialMonthStartSec < firstMovSec - 2) {
     lineData.push({ time: initialMonthStartSec });
     monthBoundaries.push({
@@ -399,15 +395,23 @@ export function renderTradingViewChart(movements = [], rangeDays = '30') {
     lastPushedTime = initialMonthStartSec;
   }
 
-  // Punto inicial en S/ 0.00 justo 1 segundo antes del primer movimiento para dibujar el primer trazo con su color
+  // Helper: conecta el punto previo con el nuevo punto asignando el color al punto de INICIO del tramo
+  // (En Lightweight Charts, point[i].color pinta el segmento desde point[i] hacia point[i+1])
+  function appendPoint(time, value, segmentColor) {
+    if (lastValuePoint) {
+      lastValuePoint.color = segmentColor;
+    }
+    const pt = { time, value, color: COLOR_HORIZONTAL };
+    lineData.push(pt);
+    lastValuePoint = pt;
+    lastPushedTime = time;
+    return pt;
+  }
+
+  // Punto inicial en S/ 0.00 justo antes del primer movimiento
   const anchorStartSec = Math.max(lastPushedTime + 1, firstMovSec - 1);
-  lineData.push({
-    time: anchorStartSec,
-    value: 0,
-    color: COLOR_HORIZONTAL
-  });
+  appendPoint(anchorStartSec, 0, COLOR_HORIZONTAL);
   tvFlatMap.set(anchorStartSec, { balance: 0 });
-  lastPushedTime = anchorStartSec;
 
   let boundIdx = 0;
 
@@ -419,36 +423,27 @@ export function renderTradingViewChart(movements = [], rangeDays = '30') {
       targetSec = lastPushedTime + 1;
     }
 
-    // Inserta delimitadores de mes (en morado horizontal) entre el punto anterior y este movimiento
+    // Delimitadores de cambio de mes en tramo horizontal MORADO
     while (boundIdx < allMonthBounds.length && allMonthBounds[boundIdx].time < targetSec) {
       const b = allMonthBounds[boundIdx];
       boundIdx += 1;
       if (b.time > lastPushedTime && b.time < targetSec - 1) {
-        lineData.push({
-          time: b.time,
-          value: runningBalance,
-          color: COLOR_HORIZONTAL
-        });
+        appendPoint(b.time, runningBalance, COLOR_HORIZONTAL);
         tvFlatMap.set(b.time, { balance: runningBalance });
         monthBoundaries.push(b);
-        lastPushedTime = b.time;
       }
     }
 
-    // Si pasaron más de 5 segundos desde el último punto, sostiene horizontalmente en MORADO hasta 1s antes del movimiento
-    if (targetSec - lastPushedTime > 5) {
+    // Si hay tiempo sin movimientos (> 2s), mantiene línea horizontal MORADA hasta 1s antes de la operación
+    if (targetSec - lastPushedTime > 2) {
       const plateauTime = targetSec - 1;
-      lineData.push({
-        time: plateauTime,
-        value: runningBalance,
-        color: COLOR_HORIZONTAL
-      });
+      appendPoint(plateauTime, runningBalance, COLOR_HORIZONTAL);
       tvFlatMap.set(plateauTime, { balance: runningBalance });
-      lastPushedTime = plateauTime;
     }
 
+    // Nuevo saldo tras la operación: Venta sube en VERDE, Compra cae en ROJO, monto 0 queda MORADO
     const newBalance = round2(runningBalance + (isSale ? amount : -amount));
-    const segmentColor =
+    const moveColor =
       newBalance === runningBalance
         ? COLOR_HORIZONTAL
         : isSale
@@ -456,11 +451,7 @@ export function renderTradingViewChart(movements = [], rangeDays = '30') {
         : COLOR_COMPRA;
 
     const movTime = Math.max(targetSec, lastPushedTime + 1);
-    lineData.push({
-      time: movTime,
-      value: newBalance,
-      color: segmentColor
-    });
+    appendPoint(movTime, newBalance, moveColor);
 
     const enriched = { ...m, runningBalance: newBalance };
     tvTimeMap.set(movTime, enriched);
@@ -468,38 +459,28 @@ export function renderTradingViewChart(movements = [], rangeDays = '30') {
     markers.push({
       time: movTime,
       position: isSale ? 'aboveBar' : 'belowBar',
-      color: segmentColor,
+      color: moveColor,
       shape: isSale ? 'arrowUp' : 'arrowDown',
       text: `${isSale ? '+' : '-'}S/${Math.round(amount)}`
     });
 
     runningBalance = newBalance;
-    lastPushedTime = movTime;
   }
 
-  // Extiende línea horizontal en MORADO hasta hoy si ha pasado más de 1 minuto desde el último movimiento
-  if (nowSec - lastPushedTime > 60) {
+  // Extiende la línea horizontal en MORADO hasta la hora actual si no hubo nuevas ventas/compras
+  if (nowSec > lastPushedTime + 2) {
     while (boundIdx < allMonthBounds.length && allMonthBounds[boundIdx].time <= nowSec) {
       const b = allMonthBounds[boundIdx];
       boundIdx += 1;
       if (b.time > lastPushedTime && b.time < nowSec) {
-        lineData.push({
-          time: b.time,
-          value: runningBalance,
-          color: COLOR_HORIZONTAL
-        });
+        appendPoint(b.time, runningBalance, COLOR_HORIZONTAL);
         tvFlatMap.set(b.time, { balance: runningBalance });
         monthBoundaries.push(b);
-        lastPushedTime = b.time;
       }
     }
 
     if (nowSec > lastPushedTime) {
-      lineData.push({
-        time: nowSec,
-        value: runningBalance,
-        color: COLOR_HORIZONTAL
-      });
+      appendPoint(nowSec, runningBalance, COLOR_HORIZONTAL);
       tvFlatMap.set(nowSec, { balance: runningBalance });
     }
   }

@@ -4,15 +4,21 @@
 import { round2 } from './db.js';
 
 let tvChart = null;
-let tvAreaSeries = null;
-let tvVolumeSeries = null;
+let tvLineSeries = null;
+let tvMonthPrimitive = null;
 let tvResizeObserver = null;
-let tvPointsData = []; // Almacena los puntos ordenados para zoom y tooltip
-let tvTimeMap = new Map(); // unixSeconds -> movimiento enriquecido
+let tvPointsData = []; // Almacena los puntos ordenados para zoom
+let tvTimeMap = new Map(); // unixSeconds -> movimiento real
+let tvFlatMap = new Map(); // unixSeconds -> saldo mantenido (morado)
 
 let donutSummaryChart = null;
 let donutCategoriesChart = null;
 let barComparisonChart = null;
+
+const COLOR_VENTA = '#16a34a';      // Verde
+const COLOR_COMPRA = '#dc2626';     // Rojo
+const COLOR_HORIZONTAL = '#9333ea'; // Morado
+const COLOR_MES_AMARILLO = '#eab308'; // Amarillo punteado mensual
 
 function formatPEN(val) {
   const num = Number(val || 0);
@@ -51,6 +57,135 @@ function escapeHtml(str) {
 }
 
 // =========================================================
+// PRIMITIVA TRADINGVIEW: LÍNEAS VERTICALES PUNTEADAS POR MES
+// =========================================================
+class MonthBoundaryRenderer {
+  constructor(items) {
+    this._items = items; // [{ x, label }]
+  }
+
+  draw(target) {
+    target.useMediaCoordinateSpace((scope) => {
+      const ctx = scope.context;
+      const height = scope.mediaSize.height;
+      if (!this._items.length || height <= 0) return;
+
+      ctx.save();
+      for (const item of this._items) {
+        if (item.x === null || item.x === undefined) continue;
+        const x = Math.round(item.x) + 0.5;
+
+        // Línea punteada vertical amarilla
+        ctx.beginPath();
+        ctx.setLineDash([5, 4]);
+        ctx.strokeStyle = COLOR_MES_AMARILLO;
+        ctx.lineWidth = 1.6;
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, height);
+        ctx.stroke();
+
+        // Etiqueta discreta del mes arriba
+        if (item.label) {
+          ctx.setLineDash([]);
+          ctx.font = '700 10px Inter, sans-serif';
+          const padX = 5;
+          const textW = ctx.measureText(item.label).width;
+          const boxW = textW + padX * 2;
+          const boxX = Math.max(4, x - boxW / 2);
+
+          ctx.fillStyle = 'rgba(234, 179, 8, 0.2)';
+          ctx.fillRect(boxX, 6, boxW, 16);
+          ctx.strokeStyle = 'rgba(234, 179, 8, 0.75)';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(boxX, 6, boxW, 16);
+
+          ctx.fillStyle = isDarkMode() ? '#fde047' : '#a16207';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(item.label, boxX + padX, 14);
+        }
+      }
+      ctx.restore();
+    });
+  }
+}
+
+class MonthBoundaryPaneView {
+  constructor(source) {
+    this._source = source;
+    this._items = [];
+  }
+
+  update() {
+    const timeScale = this._source._chart.timeScale();
+    this._items = this._source._boundaries.map((b) => ({
+      x: timeScale.timeToCoordinate(b.time),
+      label: b.label
+    }));
+  }
+
+  renderer() {
+    return new MonthBoundaryRenderer(this._items);
+  }
+
+  zOrder() {
+    return 'bottom';
+  }
+}
+
+class MonthBoundaryPrimitive {
+  constructor(chart) {
+    this._chart = chart;
+    this._boundaries = [];
+    this._paneViews = [new MonthBoundaryPaneView(this)];
+    this._requestUpdate = null;
+  }
+
+  attached({ requestUpdate }) {
+    this._requestUpdate = requestUpdate;
+  }
+
+  detached() {
+    this._requestUpdate = null;
+  }
+
+  setBoundaries(boundaries) {
+    this._boundaries = boundaries;
+    this.updateAllViews();
+    this._requestUpdate?.();
+  }
+
+  updateAllViews() {
+    this._paneViews.forEach((v) => v.update());
+  }
+
+  paneViews() {
+    return this._paneViews;
+  }
+}
+
+function getMonthBoundariesBetween(startSec, endSec) {
+  const monthNames = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+  const result = [];
+  const startDate = new Date(startSec * 1000);
+  // Empieza en el 1ro del mes siguiente al inicio, o del mismo mes si coincide exacto
+  let cursor = new Date(startDate.getFullYear(), startDate.getMonth(), 1, 0, 0, 0, 0);
+  if (Math.floor(cursor.getTime() / 1000) < startSec) {
+    cursor = new Date(startDate.getFullYear(), startDate.getMonth() + 1, 1, 0, 0, 0, 0);
+  }
+
+  while (true) {
+    const sec = Math.floor(cursor.getTime() / 1000);
+    if (sec > endSec) break;
+    result.push({
+      time: sec,
+      label: `${monthNames[cursor.getMonth()]} ${String(cursor.getFullYear()).slice(-2)}`
+    });
+    cursor = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1, 0, 0, 0, 0);
+  }
+  return result;
+}
+
+// =========================================================
 // 1. GRÁFICO PRINCIPAL ESTILO TRADINGVIEW
 // =========================================================
 function ensureTvChart() {
@@ -63,7 +198,6 @@ function ensureTvChart() {
   const dark = isDarkMode();
   const textColor = getCssVar('--text-muted', dark ? '#94a3b8' : '#64748b');
   const gridColor = dark ? 'rgba(148, 163, 184, 0.12)' : 'rgba(15, 23, 42, 0.06)';
-  const primary = getCssVar('--primary', '#10b981');
 
   tvChart = window.LightweightCharts.createChart(container, {
     width: container.clientWidth || 600,
@@ -82,13 +216,13 @@ function ensureTvChart() {
     },
     rightPriceScale: {
       borderColor: gridColor,
-      scaleMargins: { top: 0.12, bottom: 0.28 }
+      scaleMargins: { top: 0.14, bottom: 0.12 }
     },
     timeScale: {
       borderColor: gridColor,
       timeVisible: true,
       secondsVisible: false,
-      rightOffset: 3
+      rightOffset: 4
     },
     localization: {
       locale: 'es-PE',
@@ -96,25 +230,19 @@ function ensureTvChart() {
     }
   });
 
-  tvAreaSeries = tvChart.addAreaSeries({
-    lineColor: primary,
-    topColor: `${primary}44`,
-    bottomColor: `${primary}05`,
-    lineWidth: 2.5,
+  // Línea principal segmentada por color (Verde venta / Rojo compra / Morado horizontal)
+  tvLineSeries = tvChart.addLineSeries({
+    color: COLOR_HORIZONTAL,
+    lineWidth: 3,
+    crosshairMarkerVisible: true,
+    crosshairMarkerRadius: 5,
     priceLineVisible: true,
     lastValueVisible: true
   });
 
-  // Histograma inferior: Verde para Ventas, Rojo para Compras
-  tvVolumeSeries = tvChart.addHistogramSeries({
-    priceFormat: { type: 'volume' },
-    priceScaleId: '',
-    lastValueVisible: false,
-    priceLineVisible: false
-  });
-  tvChart.priceScale('').applyOptions({
-    scaleMargins: { top: 0.76, bottom: 0 }
-  });
+  // Primitiva para líneas punteadas verticales amarillas por mes
+  tvMonthPrimitive = new MonthBoundaryPrimitive(tvChart);
+  tvLineSeries.attachPrimitive(tvMonthPrimitive);
 
   // Tooltip interactivo al pasar cursor o tocar en móvil
   tvChart.subscribeCrosshairMove((param) => {
@@ -131,37 +259,53 @@ function ensureTvChart() {
       return;
     }
 
-    const mov = tvTimeMap.get(Number(param.time));
-    if (!mov) {
+    const t = Number(param.time);
+    const mov = tvTimeMap.get(t);
+    const flat = tvFlatMap.get(t);
+
+    if (!mov && !flat) {
       tooltip.classList.add('hidden');
       return;
     }
 
-    const isSale = mov.type === 'venta';
-    const typeLabel = isSale ? 'VENTA' : 'COMPRA';
-    const typeColor = isSale ? '#16a34a' : '#dc2626';
-    const amount = Number(mov.totalAmount || 0);
+    if (mov) {
+      const isSale = mov.type === 'venta';
+      const typeLabel = isSale ? 'VENTA' : 'COMPRA';
+      const typeColor = isSale ? COLOR_VENTA : COLOR_COMPRA;
+      const amount = Number(mov.totalAmount || 0);
 
-    tooltip.innerHTML = `
-      <div class="tv-tooltip-title">
-        <span style="color:${typeColor};">${typeLabel}</span>
-        <span>${formatDateTimePE(mov.timestamp)}</span>
-      </div>
-      <div><strong>${escapeHtml(mov.productName)}</strong> <small>(${escapeHtml(mov.productSku)})</small></div>
-      <div style="margin-top:4px;display:flex;justify-content:space-between;gap:10px;">
-        <span>Cantidad: <b>${mov.quantity} u.</b></span>
-        <span style="color:${typeColor};font-weight:700;">${isSale ? '+' : '-'}${formatPEN(amount)}</span>
-      </div>
-      ${
-        isSale
-          ? `<div style="margin-top:2px;font-size:0.74rem;">Ganancia: <b style="color:#16a34a;">${formatPEN(mov.profit)}</b></div>`
-          : ''
-      }
-      <div style="margin-top:3px;padding-top:3px;border-top:1px solid var(--border);display:flex;justify-content:space-between;gap:8px;font-size:0.73rem;">
-        <span>Saldo caja:</span>
-        <b>${formatPEN(mov.runningBalance)}</b>
-      </div>
-    `;
+      tooltip.innerHTML = `
+        <div class="tv-tooltip-title">
+          <span style="color:${typeColor};">${typeLabel}</span>
+          <span>${formatDateTimePE(mov.timestamp)}</span>
+        </div>
+        <div><strong>${escapeHtml(mov.productName)}</strong> <small>(${escapeHtml(mov.productSku)})</small></div>
+        <div style="margin-top:4px;display:flex;justify-content:space-between;gap:10px;">
+          <span>Cantidad: <b>${mov.quantity} u.</b></span>
+          <span style="color:${typeColor};font-weight:700;">${isSale ? '+' : '-'}${formatPEN(amount)}</span>
+        </div>
+        ${
+          isSale
+            ? `<div style="margin-top:2px;font-size:0.74rem;">Ganancia: <b style="color:${COLOR_VENTA};">${formatPEN(mov.profit)}</b></div>`
+            : ''
+        }
+        <div style="margin-top:3px;padding-top:3px;border-top:1px solid var(--border);display:flex;justify-content:space-between;gap:8px;font-size:0.73rem;">
+          <span>Saldo caja:</span>
+          <b>${formatPEN(mov.runningBalance)}</b>
+        </div>
+      `;
+    } else if (flat) {
+      tooltip.innerHTML = `
+        <div class="tv-tooltip-title">
+          <span style="color:${COLOR_HORIZONTAL};">SIN MOVIMIENTO</span>
+          <span>${formatDateTimePE(t * 1000)}</span>
+        </div>
+        <div style="font-size:0.76rem;display:flex;justify-content:space-between;gap:8px;">
+          <span>Saldo mantenido:</span>
+          <b>${formatPEN(flat.balance)}</b>
+        </div>
+      `;
+    }
 
     tooltip.classList.remove('hidden');
 
@@ -187,6 +331,7 @@ function ensureTvChart() {
       const { width, height } = entries[0].contentRect;
       if (width > 0 && height > 0) {
         tvChart.applyOptions({ width, height });
+        tvMonthPrimitive?.updateAllViews();
       }
     });
     tvResizeObserver.observe(container);
@@ -207,11 +352,14 @@ export function renderTradingViewChart(movements = [], rangeDays = '30') {
   if (activeMovs.length === 0) {
     emptyEl?.classList.remove('hidden');
     tooltip?.classList.add('hidden');
-    if (tvAreaSeries) tvAreaSeries.setData([]);
-    if (tvAreaSeries) tvAreaSeries.setMarkers([]);
-    if (tvVolumeSeries) tvVolumeSeries.setData([]);
+    if (tvLineSeries) {
+      tvLineSeries.setData([]);
+      tvLineSeries.setMarkers([]);
+    }
+    tvMonthPrimitive?.setBoundaries([]);
     tvPointsData = [];
     tvTimeMap.clear();
+    tvFlatMap.clear();
     return;
   }
 
@@ -220,52 +368,146 @@ export function renderTradingViewChart(movements = [], rangeDays = '30') {
   if (!chart) return;
 
   tvTimeMap.clear();
-  const areaData = [];
-  const histData = [];
+  tvFlatMap.clear();
+
+  const lineData = [];
   const markers = [];
+  const monthBoundaries = [];
+
+  const firstMovSec = Math.floor((Number(activeMovs[0].timestamp) || Date.now()) / 1000);
+  const lastMovSec = Math.floor((Number(activeMovs[activeMovs.length - 1].timestamp) || Date.now()) / 1000);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const timelineEndSec = Math.max(lastMovSec, nowSec);
+
+  // Calcula todos los inicios de mes dentro del rango (incluyendo el 1ro del mes inicial si es cercano)
+  const firstDate = new Date(firstMovSec * 1000);
+  const initialMonthStartSec = Math.floor(
+    new Date(firstDate.getFullYear(), firstDate.getMonth(), 1, 0, 0, 0, 0).getTime() / 1000
+  );
+  const allMonthBounds = getMonthBoundariesBetween(firstMovSec, timelineEndSec);
 
   let runningBalance = 0;
-  let prevTime = 0;
+  let lastPushedTime = 0;
+
+  // Ancla Whitespace al 1ro del mes inicial para dibujar su línea amarilla sin inventar saldo previo
+  if (initialMonthStartSec < firstMovSec - 2) {
+    lineData.push({ time: initialMonthStartSec });
+    monthBoundaries.push({
+      time: initialMonthStartSec,
+      label: `${['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'][firstDate.getMonth()]} ${String(firstDate.getFullYear()).slice(-2)}`
+    });
+    lastPushedTime = initialMonthStartSec;
+  }
+
+  // Punto inicial en S/ 0.00 justo 1 segundo antes del primer movimiento para dibujar el primer trazo con su color
+  const anchorStartSec = Math.max(lastPushedTime + 1, firstMovSec - 1);
+  lineData.push({
+    time: anchorStartSec,
+    value: 0,
+    color: COLOR_HORIZONTAL
+  });
+  tvFlatMap.set(anchorStartSec, { balance: 0 });
+  lastPushedTime = anchorStartSec;
+
+  let boundIdx = 0;
 
   for (const m of activeMovs) {
     const isSale = m.type === 'venta';
     const amount = Number(m.totalAmount || 0);
-    runningBalance = round2(runningBalance + (isSale ? amount : -amount));
-
-    // Garantiza timestamps estrictamente crecientes y únicos en segundos UNIX
-    let unixTime = Math.floor((Number(m.timestamp) || Date.now()) / 1000);
-    if (unixTime <= prevTime) {
-      unixTime = prevTime + 1;
+    let targetSec = Math.floor((Number(m.timestamp) || Date.now()) / 1000);
+    if (targetSec <= lastPushedTime) {
+      targetSec = lastPushedTime + 1;
     }
-    prevTime = unixTime;
 
-    const enriched = { ...m, runningBalance };
-    tvTimeMap.set(unixTime, enriched);
+    // Inserta delimitadores de mes (en morado horizontal) entre el punto anterior y este movimiento
+    while (boundIdx < allMonthBounds.length && allMonthBounds[boundIdx].time < targetSec) {
+      const b = allMonthBounds[boundIdx];
+      boundIdx += 1;
+      if (b.time > lastPushedTime && b.time < targetSec - 1) {
+        lineData.push({
+          time: b.time,
+          value: runningBalance,
+          color: COLOR_HORIZONTAL
+        });
+        tvFlatMap.set(b.time, { balance: runningBalance });
+        monthBoundaries.push(b);
+        lastPushedTime = b.time;
+      }
+    }
 
-    areaData.push({
-      time: unixTime,
-      value: runningBalance
+    // Si pasaron más de 5 segundos desde el último punto, sostiene horizontalmente en MORADO hasta 1s antes del movimiento
+    if (targetSec - lastPushedTime > 5) {
+      const plateauTime = targetSec - 1;
+      lineData.push({
+        time: plateauTime,
+        value: runningBalance,
+        color: COLOR_HORIZONTAL
+      });
+      tvFlatMap.set(plateauTime, { balance: runningBalance });
+      lastPushedTime = plateauTime;
+    }
+
+    const newBalance = round2(runningBalance + (isSale ? amount : -amount));
+    const segmentColor =
+      newBalance === runningBalance
+        ? COLOR_HORIZONTAL
+        : isSale
+        ? COLOR_VENTA
+        : COLOR_COMPRA;
+
+    const movTime = Math.max(targetSec, lastPushedTime + 1);
+    lineData.push({
+      time: movTime,
+      value: newBalance,
+      color: segmentColor
     });
 
-    histData.push({
-      time: unixTime,
-      value: amount,
-      color: isSale ? 'rgba(22, 163, 74, 0.72)' : 'rgba(220, 38, 38, 0.72)'
-    });
+    const enriched = { ...m, runningBalance: newBalance };
+    tvTimeMap.set(movTime, enriched);
 
     markers.push({
-      time: unixTime,
+      time: movTime,
       position: isSale ? 'aboveBar' : 'belowBar',
-      color: isSale ? '#16a34a' : '#dc2626',
+      color: segmentColor,
       shape: isSale ? 'arrowUp' : 'arrowDown',
       text: `${isSale ? '+' : '-'}S/${Math.round(amount)}`
     });
+
+    runningBalance = newBalance;
+    lastPushedTime = movTime;
   }
 
-  tvPointsData = areaData;
-  tvAreaSeries.setData(areaData);
-  tvAreaSeries.setMarkers(markers);
-  tvVolumeSeries.setData(histData);
+  // Extiende línea horizontal en MORADO hasta hoy si ha pasado más de 1 minuto desde el último movimiento
+  if (nowSec - lastPushedTime > 60) {
+    while (boundIdx < allMonthBounds.length && allMonthBounds[boundIdx].time <= nowSec) {
+      const b = allMonthBounds[boundIdx];
+      boundIdx += 1;
+      if (b.time > lastPushedTime && b.time < nowSec) {
+        lineData.push({
+          time: b.time,
+          value: runningBalance,
+          color: COLOR_HORIZONTAL
+        });
+        tvFlatMap.set(b.time, { balance: runningBalance });
+        monthBoundaries.push(b);
+        lastPushedTime = b.time;
+      }
+    }
+
+    if (nowSec > lastPushedTime) {
+      lineData.push({
+        time: nowSec,
+        value: runningBalance,
+        color: COLOR_HORIZONTAL
+      });
+      tvFlatMap.set(nowSec, { balance: runningBalance });
+    }
+  }
+
+  tvPointsData = lineData.filter((pt) => pt.value !== undefined);
+  tvLineSeries.setData(lineData);
+  tvLineSeries.setMarkers(markers);
+  tvMonthPrimitive.setBoundaries(monthBoundaries);
 
   setTvRange(rangeDays);
 }
@@ -275,6 +517,7 @@ export function setTvRange(rangeDays = '30') {
 
   if (rangeDays === 'all' || tvPointsData.length === 1) {
     tvChart.timeScale().fitContent();
+    tvMonthPrimitive?.updateAllViews();
     return;
   }
 
@@ -295,6 +538,7 @@ export function setTvRange(rangeDays = '30') {
       tvChart.timeScale().fitContent();
     }
   }
+  tvMonthPrimitive?.updateAllViews();
 }
 
 // =========================================================
@@ -334,7 +578,6 @@ function getRecentPeriodBuckets(periodMode, count = 6) {
     return buckets;
   }
 
-  // Modo quincenal: retrocede `count` quincenas desde la actual
   let y = now.getFullYear();
   let m = now.getMonth();
   let q = now.getDate() <= 15 ? 1 : 2;
@@ -394,7 +637,6 @@ export function renderAnalyticalCharts(movements = [], periodMode = 'quincenal')
   const gridColor = dark ? 'rgba(148, 163, 184, 0.14)' : 'rgba(15, 23, 42, 0.07)';
   const primary = getCssVar('--primary', '#10b981');
 
-  // Etiquetas de período
   const periodLabelEl = document.getElementById('donut-period-label');
   const barLabelEl = document.getElementById('bar-period-label');
   if (periodLabelEl) {
@@ -404,7 +646,6 @@ export function renderAnalyticalCharts(movements = [], periodMode = 'quincenal')
     barLabelEl.textContent = periodMode === 'quincenal' ? 'Últimas 6 quincenas' : 'Últimos 6 meses';
   }
 
-  // Totales del período actual para Donas
   let curSales = 0;
   let curPurchases = 0;
   let curProfit = 0;
@@ -425,7 +666,6 @@ export function renderAnalyticalCharts(movements = [], periodMode = 'quincenal')
     }
   }
 
-  // --- DONA 1: Compras vs Ventas vs Ganancia (%) ---
   const summaryCanvas = document.getElementById('donut-summary-canvas');
   if (summaryCanvas) {
     if (donutSummaryChart) donutSummaryChart.destroy();
@@ -434,8 +674,8 @@ export function renderAnalyticalCharts(movements = [], periodMode = 'quincenal')
     const hasData = totalSum > 0;
     const summaryItems = hasData
       ? [
-          { label: 'Ventas', value: round2(curSales), color: '#16a34a' },
-          { label: 'Compras', value: round2(curPurchases), color: '#dc2626' },
+          { label: 'Ventas', value: round2(curSales), color: COLOR_VENTA },
+          { label: 'Compras', value: round2(curPurchases), color: COLOR_COMPRA },
           { label: 'Ganancia', value: round2(curProfit), color: '#0284c7' }
         ].map((x) => ({ ...x, pct: ((x.value / totalSum) * 100).toFixed(1) }))
       : [];
@@ -476,7 +716,6 @@ export function renderAnalyticalCharts(movements = [], periodMode = 'quincenal')
     });
   }
 
-  // --- DONA 2: Distribución por Categoría (%) ---
   const catCanvas = document.getElementById('donut-categories-canvas');
   const catLabelEl = document.getElementById('donut-cat-label');
   if (catCanvas) {
@@ -536,7 +775,6 @@ export function renderAnalyticalCharts(movements = [], periodMode = 'quincenal')
     });
   }
 
-  // --- BARRAS COMPARATIVAS: Compras, Ventas y Ganancia Neta ---
   const barCanvas = document.getElementById('bar-comparison-canvas');
   if (barCanvas) {
     if (barComparisonChart) barComparisonChart.destroy();
@@ -564,13 +802,13 @@ export function renderAnalyticalCharts(movements = [], periodMode = 'quincenal')
           {
             label: 'Ventas',
             data: buckets.map((b) => round2(b.sales)),
-            backgroundColor: '#16a34a',
+            backgroundColor: COLOR_VENTA,
             borderRadius: 5
           },
           {
             label: 'Compras',
             data: buckets.map((b) => round2(b.purchases)),
-            backgroundColor: '#dc2626',
+            backgroundColor: COLOR_COMPRA,
             borderRadius: 5
           },
           {
@@ -622,18 +860,12 @@ export function refreshChartsTheme(movements = [], rangeDays = '30', periodMode 
     const dark = isDarkMode();
     const textColor = getCssVar('--text-muted', dark ? '#94a3b8' : '#64748b');
     const gridColor = dark ? 'rgba(148, 163, 184, 0.12)' : 'rgba(15, 23, 42, 0.06)';
-    const primary = getCssVar('--primary', '#10b981');
 
     tvChart.applyOptions({
       layout: { textColor },
       grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } },
       rightPriceScale: { borderColor: gridColor },
       timeScale: { borderColor: gridColor }
-    });
-    tvAreaSeries?.applyOptions({
-      lineColor: primary,
-      topColor: `${primary}44`,
-      bottomColor: `${primary}05`
     });
   }
 
